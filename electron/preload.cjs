@@ -33,7 +33,15 @@ contextBridge.exposeInMainWorld('miaomiao', {
   },
 
   dialog: {
-    confirm: (options) => ipcRenderer.invoke('dialog:confirm', options),
+    /**
+     * The main process answers through `handle()`, which wraps every result as
+     * `{ ok, data }`. A yes/no question must resolve to a real boolean: returning the
+     * wrapper made Cancel truthy, so "cancel" ran the same action as "confirm".
+     */
+    confirm: async (options) => {
+      const result = await ipcRenderer.invoke('dialog:confirm', options);
+      return Boolean(result?.ok && result.data === true);
+    },
   },
 
   app: {
