@@ -925,6 +925,133 @@ body.is-resizing {
   }
 }
 
+/* ------------------------------------------------------------- update card */
+
+/* 浮在右下角、压在吐司之上：后台下载不该抢走编辑器的焦点，但完成/失败时
+   必须能被看见。z-index 高于设置面板，手动检查时卡片仍然可点。 */
+.update-card {
+  position: fixed;
+  right: 20px;
+  bottom: 76px;
+  width: min(340px, calc(100vw - 40px));
+  padding: 13px 14px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-pop);
+  z-index: 60;
+  animation: toast-in 0.2s ease;
+}
+
+.update-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-card__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.update-card[data-state='ready'] .update-card__dot {
+  background: var(--success);
+}
+
+.update-card[data-state='failed'] .update-card__dot,
+.update-card[data-state='unsupported'] .update-card__dot {
+  background: var(--danger);
+}
+
+.update-card__title {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-strong);
+}
+
+.update-card__close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.update-card__close:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.update-card__body {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.update-card__progress {
+  height: 5px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-search);
+}
+
+.update-card__fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+
+.update-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 11px;
+}
+
+.update-card__actions:empty {
+  display: none;
+}
+
+.update-card__action {
+  padding: 5px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.update-card__action:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.update-card__action--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--text-inverse);
+  font-weight: 600;
+}
+
+.update-card__action--primary:hover {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+  color: var(--text-inverse);
+}
+
 /* 预览区排版 */
 .preview-host > :first-child {
   margin-top: 0;

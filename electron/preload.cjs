@@ -46,6 +46,20 @@ contextBridge.exposeInMainWorld('miaomiao', {
     openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   },
 
+  /** Update download: the installer is fetched and verified by the main process. */
+  update: {
+    state: () => ipcRenderer.invoke('update:state'),
+    retry: () => ipcRenderer.invoke('update:retry'),
+    cancel: () => ipcRenderer.invoke('update:cancel'),
+    install: () => ipcRenderer.invoke('update:install'),
+    showFile: () => ipcRenderer.invoke('update:show-file'),
+    onEvent: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('update:event', listener);
+      return () => ipcRenderer.removeListener('update:event', listener);
+    },
+  },
+
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     set: (patch) => ipcRenderer.invoke('settings:set', patch),

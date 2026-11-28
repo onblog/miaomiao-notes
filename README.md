@@ -47,7 +47,7 @@ Because your notes should be **files**, not someone else's database.
 | Sync | macOS iCloud Drive, no extra service |
 | Safety | Atomic writes, `.trash` soft delete, iCloud conflict detection |
 | Interface | Chinese / English and light / dark, with two one-click icon buttons in the editor header; settings take effect instantly and save themselves |
-| Updates | Manual check in Settings, plus one silent check per day |
+| Updates | Manual check in Settings, plus one silent check a day; a newer dmg downloads into Downloads and is sha256-verified before install |
 
 ## Requirements
 
@@ -103,6 +103,11 @@ The check itself uses a 15s timeout plus one retry and pins the DNS result order
 back to IPv4 via Happy Eyeballs while Node's `fetch` waits for the timeout, which reads as
 "the browser opens the site, the app cannot check". A failure now also says why (no site
 configured / network unreachable / server error) instead of one generic sentence.
+
+When a newer version exists the app does not open a browser: it fetches the dmg from the same
+origin in parallel HTTP ranges, verifies the manifest's size and sha256, and only then moves it
+into the Downloads folder. The update card reports progress, and installing (mounting the dmg)
+is still the user's click.
 
 ## Where notes live
 

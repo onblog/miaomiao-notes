@@ -215,6 +215,37 @@
       hidden
     />
 
+    <!-- Update card: non-modal and bottom-right, so a download running in the main
+         process never takes the keyboard away from the editor. -->
+    <aside class="update-card" id="update-card" hidden aria-live="polite">
+      <div class="update-card__head">
+        <span class="update-card__dot" id="update-card-dot" aria-hidden="true"></span>
+        <h2 class="update-card__title" id="update-card-title"></h2>
+        <button
+          class="update-card__close"
+          id="update-card-dismiss"
+          type="button"
+          data-i18n-aria="update.hide"
+          aria-label="隐藏"
+        >
+          ×
+        </button>
+      </div>
+      <p class="update-card__body" id="update-card-body"></p>
+      <div
+        class="update-card__progress"
+        id="update-card-progress"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        hidden
+      >
+        <div class="update-card__fill" id="update-card-fill"></div>
+      </div>
+      <div class="update-card__actions" id="update-card-actions"></div>
+    </aside>
+
     <script type="module" src="./main.js"></script>
   </body>
 </html>

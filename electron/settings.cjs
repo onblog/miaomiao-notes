@@ -9,10 +9,8 @@ const DEFAULTS = {
   language: 'zh',
   /** send an anonymous launch beacon (random device id only) */
   telemetry: true,
-  /** check for a new release on launch (at most one dialog per day) */
+  /** check for a new release on launch and download it into ~/Downloads */
   autoCheckUpdates: true,
-  /** internal: last UTC date a update dialog was shown */
-  lastUpdateNotice: '',
   /** absolute path of the notes library; empty means "detect on first launch" */
   vaultPath: '',
   /** 'light' | 'dark' */
@@ -80,9 +78,6 @@ function sanitize(input) {
   if (typeof input.telemetry === 'boolean') out.telemetry = input.telemetry;
   if (typeof input.autoCheckUpdates === 'boolean') {
     out.autoCheckUpdates = input.autoCheckUpdates;
-  }
-  if (typeof input.lastUpdateNotice === 'string') {
-    out.lastUpdateNotice = input.lastUpdateNotice;
   }
   if (typeof input.vaultPath === 'string') out.vaultPath = input.vaultPath;
   if (input.theme === 'light' || input.theme === 'dark') out.theme = input.theme;

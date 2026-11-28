@@ -19,6 +19,7 @@
  * carries the `miaomiao-notes/` prefix (see KEY_PREFIX below).
  */
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -87,6 +88,21 @@ function runWrangler(args, successPattern, { failPattern, timeoutMs = 10 * 60 * 
 
 function sizeOf(file) {
   return fs.statSync(file).size;
+}
+
+/**
+ * Hash the dmg while streaming it, so a 130 MB build never sits in memory. The digest
+ * rides in the manifest; the app verifies every assembled byte against it before the
+ * downloaded file is allowed into the Downloads folder.
+ */
+function sha256(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(file)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('error', reject)
+      .on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 const UPLOAD_ATTEMPTS = 3;
@@ -171,7 +187,12 @@ async function main() {
     if (!fs.existsSync(file)) {
       throw new Error(`missing ${file}; run "npm run dist" first`);
     }
-    files[arch] = { key: `${KEY_PREFIX}releases/${name}`, name, size: sizeOf(file) };
+    files[arch] = {
+      key: `${KEY_PREFIX}releases/${name}`,
+      name,
+      size: sizeOf(file),
+      sha256: await sha256(file),
+    };
   }
 
   for (const arch of ARCHES) {

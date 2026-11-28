@@ -16,6 +16,7 @@
     "build": "vite build",
     "icon": "bash scripts/build-icon.sh",
     "sign:identity": "bash scripts/create-signing-identity.sh",
+    "test": "node --test tests/*.test.cjs",
     "start": "npm run build && electron .",
     "dist": "node scripts/write-site-config.cjs --require && npm run dist:arm64 && npm run dist:x64 && npm run clean",
     "dist:release": "REQUIRE_STABLE_SIGNING=1 npm run dist",

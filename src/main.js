@@ -109,6 +109,168 @@ function toast(message, isError = false) {
   setTimeout(() => node.remove(), 2400);
 }
 
+/* ---------------------------------------------------------------- updates */
+
+const updateEl = {
+  card: document.getElementById('update-card'),
+  title: document.getElementById('update-card-title'),
+  body: document.getElementById('update-card-body'),
+  progress: document.getElementById('update-card-progress'),
+  fill: document.getElementById('update-card-fill'),
+  actions: document.getElementById('update-card-actions'),
+  dismiss: document.getElementById('update-card-dismiss'),
+};
+
+/** Last state pushed by the main process; kept so a language switch can repaint. */
+let lastUpdate = { status: 'idle' };
+/** Hidden by × while downloading; a new phase (ready / failed) brings the card back. */
+let updateHidden = false;
+
+function formatMegabytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value <= 0) return '0 MB';
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function addUpdateAction(label, onClick, { primary = false } = {}) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `update-card__action${primary ? ' update-card__action--primary' : ''}`;
+  button.textContent = label;
+  button.addEventListener('click', onClick);
+  updateEl.actions.append(button);
+}
+
+/**
+ * Paint the card for the current phase. The main process owns the download; this only
+ * mirrors its state, so the card can be closed and reopened without losing the job.
+ */
+function paintUpdateCard() {
+  const info = lastUpdate || { status: 'idle' };
+  const status = info.status;
+
+  if (status === 'idle') {
+    updateEl.card.hidden = true;
+    updateEl.actions.replaceChildren();
+    return;
+  }
+
+  updateEl.card.hidden = updateHidden;
+  updateEl.card.dataset.state = status;
+
+  const percent = Math.max(0, Math.min(100, Number(info.percent) || 0));
+  updateEl.progress.hidden = status !== 'downloading';
+  updateEl.fill.style.width = `${percent}%`;
+  updateEl.progress.setAttribute('aria-valuenow', String(percent));
+
+  updateEl.actions.replaceChildren();
+
+  if (status === 'downloading') {
+    updateEl.title.textContent = t('update.downloadingTitle', { version: info.version });
+    updateEl.body.textContent = t('update.downloadingBody', {
+      percent,
+      done: formatMegabytes(info.received),
+      total: formatMegabytes(info.size),
+    });
+    addUpdateAction(t('update.cancel'), () => {
+      api.update.cancel().catch(() => null);
+    });
+    return;
+  }
+
+  if (status === 'ready') {
+    updateEl.title.textContent = t('update.readyTitle', { version: info.version });
+    updateEl.body.textContent = t('update.readyBody', { size: formatMegabytes(info.size) });
+    addUpdateAction(t('update.later'), () => {
+      updateHidden = true;
+      paintUpdateCard();
+    });
+    addUpdateAction(t('update.showFile'), () => {
+      api.update.showFile().catch(() => null);
+    });
+    addUpdateAction(
+      t('update.installNow'),
+      async () => {
+        const result = await api.update.install().catch(() => null);
+        if (result?.ok) {
+          toast(t('update.installStarted'));
+          updateHidden = true;
+          paintUpdateCard();
+        } else {
+          toast(result?.error || t('update.installFailed'), true);
+        }
+      },
+      { primary: true },
+    );
+    return;
+  }
+
+  if (status === 'failed') {
+    updateEl.title.textContent = t('update.failedTitle');
+    updateEl.body.textContent = t('update.failedBody', { message: info.error || '—' });
+    addUpdateAction(t('update.close'), () => {
+      updateHidden = true;
+      paintUpdateCard();
+    });
+    addUpdateAction(
+      t('update.retry'),
+      () => {
+        api.update.retry().catch(() => null);
+      },
+      { primary: true },
+    );
+    return;
+  }
+
+  // unsupported: this build has no dmg for the machine; the site keeps the manual path.
+  updateEl.title.textContent = t('update.unsupportedTitle', { version: info.version });
+  updateEl.body.textContent = t('update.unsupportedBody');
+  addUpdateAction(t('update.close'), () => {
+    updateHidden = true;
+    paintUpdateCard();
+  });
+}
+
+function handleUpdateEvent(payload) {
+  if (!payload || typeof payload !== 'object') return;
+
+  if (payload.type === 'cancelled') {
+    lastUpdate = { status: 'idle' };
+    updateHidden = false;
+    paintUpdateCard();
+    return;
+  }
+
+  // A new phase is worth surfacing even after the card was hidden; mere progress is not,
+  // otherwise "hide" would be undone by the next 200 ms tick.
+  if (['available', 'ready', 'failed', 'unsupported'].includes(payload.type)) updateHidden = false;
+
+  lastUpdate = payload;
+  paintUpdateCard();
+}
+
+function initUpdates() {
+  if (!api?.update) return;
+
+  updateEl.dismiss?.addEventListener('click', () => {
+    updateHidden = true;
+    paintUpdateCard();
+  });
+
+  api.update.onEvent(handleUpdateEvent);
+
+  // The window can be closed while the main process keeps downloading; reopening it
+  // (or reloading in dev) must repaint whatever the job is doing now.
+  api.update
+    .state()
+    .then((result) => {
+      if (!result?.ok) return;
+      lastUpdate = result.data;
+      paintUpdateCard();
+    })
+    .catch(() => null);
+}
+
 function relativeTime(ms) {
   if (!ms) return '';
   const diff = Date.now() - ms;
@@ -1006,6 +1168,7 @@ function applySettings(next) {
 
   if (next.language) setLanguage(next.language);
   applyI18n();
+  paintUpdateCard();
   updateSyncHint();
 
   // 让列表与文件夹栏立即反映排序、摘要和语言设置
@@ -1318,7 +1481,6 @@ function openSettings() {
   const sizeLabel = backdrop.querySelector('.js-size-label');
   const delayLabel = backdrop.querySelector('.js-delay-label');
   const versionLine = backdrop.querySelector('#js-version-line');
-  const updateActions = backdrop.querySelector('#js-update-actions');
 
   /** 面板里的勾选态一律从 state.settings 推导：没有草稿，就没有“保存/取消” */
   const paint = () => {
@@ -1460,18 +1622,16 @@ const UPDATE_FAIL_KEYS = {
       return;
     }
 
-    const { hasUpdate, latest, current } = result.data;
+    const { hasUpdate, latest, current, file } = result.data;
     if (!hasUpdate) {
       versionLine.textContent = `v${current} · ${t('settings.upToDate')}`;
       return;
     }
 
+    // The download and its progress live in the update card; the settings row only
+    // reports the versions, so there is no second "go to the website" path.
     versionLine.textContent = `v${current} → v${latest}`;
-    const download = document.createElement('button');
-    download.className = 'jw-btn is-primary';
-    download.textContent = t('settings.download');
-    download.addEventListener('click', () => api.app.openSite());
-    updateActions.replaceChildren(download);
+    if (!file) versionLine.textContent += ` · ${t('settings.updateNoInstaller')}`;
   });
 
   syncSettingsDialog = paint;
@@ -1624,4 +1784,5 @@ async function boot() {
   }
 }
 
+initUpdates();
 boot();

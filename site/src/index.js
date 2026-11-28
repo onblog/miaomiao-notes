@@ -64,6 +64,8 @@ function publicManifest(manifest) {
     files[arch] = {
       name: file.name,
       size: file.size ?? null,
+      // 应用端拿它做最后一道校验：长度对、内容错（错位拼接）也能挡住。
+      sha256: file.sha256 ?? null,
       // 版本号进 URL：发版后旧链接指向的字节永远不会被拼到新文件里
       url: `/api/download?arch=${arch}&v=${encodeURIComponent(manifest.version)}`,
     };

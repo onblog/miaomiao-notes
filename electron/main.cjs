@@ -23,6 +23,7 @@ const {
   ensureVault,
 } = require('./icloud.cjs');
 const { createFileService } = require('./files.cjs');
+const { downloadInstaller } = require('./download.cjs');
 const settings = require('./settings.cjs');
 const { openExternalLink } = require('./links.cjs');
 
@@ -228,62 +229,209 @@ async function checkLatestRelease() {
   }
 
   const latest = String(payload.data.version);
+  const hasUpdate = compareVersions(latest, current) > 0;
   return {
     current,
     latest,
-    hasUpdate: compareVersions(latest, current) > 0,
-    url: SITE_URL,
+    hasUpdate,
+    file: hasUpdate ? releaseFileFor(payload.data.files, latest) : null,
   };
 }
 
 /**
- * Silent check on launch. When a newer version exists it shows a native dialog,
- * at most once per UTC day, so a user who declines is not nagged on every start.
+ * The installer for this machine, from the manifest's `files` map. macOS ships arm64
+ * and x64 dmgs; a platform or arch with no published (and hashed) dmg yields `null`, and
+ * the update card then says so instead of sending the user to the website.
  */
-async function checkForUpdatesOnStartup() {
-  const current = settings.read();
-  if (current.autoCheckUpdates === false) return;
-
-  let result;
+function releaseFileFor(files, version) {
+  if (process.platform !== 'darwin') return null;
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const entry = files?.[arch];
+  const size = Number(entry?.size) || 0;
+  const sha256 = String(entry?.sha256 || '').toLowerCase();
+  if (!entry?.name || size <= 0 || !sha256) return null;
   try {
-    result = await checkLatestRelease();
+    const fallback = `/api/download?arch=${encodeURIComponent(arch)}&v=${encodeURIComponent(version)}`;
+    return {
+      arch,
+      name: String(entry.name),
+      size,
+      sha256,
+      url: new URL(entry.url || fallback, SITE_URL).toString(),
+    };
   } catch {
+    return null;
+  }
+}
+
+/**
+ * Update state machine.
+ *
+ * `idle` → a check found nothing; `downloading` → the main process is assembling the dmg
+ * in parallel ranges; `ready` → the file is in Downloads and its sha256 matched; `failed`
+ * → the download (not the check) failed; `unsupported` → this machine has no installer.
+ */
+const UPDATE_PROGRESS_INTERVAL_MS = 180;
+
+let updateFlow = {
+  status: 'idle',
+  current: '',
+  version: '',
+  file: null,
+  path: '',
+  size: 0,
+  received: 0,
+  error: '',
+};
+let updateController = null;
+let updateRunning = false;
+let updateProgressAt = 0;
+
+function updatePayload() {
+  const total = updateFlow.size || updateFlow.file?.size || 0;
+  return {
+    status: updateFlow.status,
+    current: updateFlow.current,
+    version: updateFlow.version,
+    size: total,
+    received: updateFlow.received,
+    percent: total ? Math.min(100, Math.floor((updateFlow.received / total) * 100)) : 0,
+    path: updateFlow.path,
+    error: updateFlow.error,
+    name: updateFlow.file?.name || '',
+  };
+}
+
+function broadcastUpdate(type) {
+  const payload = { type, ...updatePayload() };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('update:event', payload);
+  }
+}
+
+function cancelUpdateDownload() {
+  updateController?.abort();
+  updateController = null;
+  if (updateFlow.status === 'downloading') {
+    updateFlow.status = 'idle';
+    updateFlow.received = 0;
+  }
+}
+
+/**
+ * Fetch the dmg in parallel ranges into the Downloads folder. Nothing is installed
+ * automatically: the card offers "install now" (mounts the dmg), "show in folder" and
+ * "later", so the user keeps the last word.
+ */
+async function startUpdateDownload() {
+  if (updateRunning || updateFlow.status !== 'downloading' || !updateFlow.file) return;
+
+  updateRunning = true;
+  const target = updateFlow;
+  const controller = new AbortController();
+  updateController = controller;
+  updateProgressAt = 0;
+
+  const onProgress = (received, total) => {
+    target.received = received;
+    if (total) target.size = total;
+    const now = Date.now();
+    if (now - updateProgressAt < UPDATE_PROGRESS_INTERVAL_MS && received < total) return;
+    updateProgressAt = now;
+    broadcastUpdate('progress');
+  };
+
+  try {
+    const result = await downloadInstaller({
+      ...target.file,
+      // Overridable so a sandboxed check never drops a test dmg into the real Downloads.
+      dir: process.env.MIAOMIAO_NOTES_DOWNLOAD_DIR || app.getPath('downloads'),
+      fetchImpl: (url, init) => fetch(url, init),
+      signal: controller.signal,
+      onProgress,
+    });
+    if (updateFlow !== target) return;
+    target.path = result.path;
+    target.size = result.bytes;
+    target.received = result.bytes;
+    target.status = 'ready';
+    broadcastUpdate('ready');
+  } catch (error) {
+    if (updateFlow !== target) return;
+    if (controller.signal.aborted) {
+      target.received = 0;
+      broadcastUpdate('cancelled');
+      return;
+    }
+    target.status = 'failed';
+    target.error = error.message;
+    console.error('[update] download failed:', error);
+    broadcastUpdate('failed');
+  } finally {
+    if (updateController === controller) updateController = null;
+    updateRunning = false;
+  }
+}
+
+/**
+ * Surface a check result. A newer version starts downloading immediately; the card
+ * carries the progress, and the install choice appears once the dmg is verified.
+ */
+function publishUpdate(result) {
+  // A check that finds nothing must not kill a download that is already in flight for
+  // the same version (the manifest can briefly flap while it is being republished).
+  if (!result?.hasUpdate) return;
+
+  if (!result.file) {
+    cancelUpdateDownload();
+    updateFlow = {
+      status: 'unsupported',
+      current: result.current,
+      version: result.latest,
+      file: null,
+      path: '',
+      size: 0,
+      received: 0,
+      error: '',
+    };
+    broadcastUpdate('unsupported');
     return;
   }
-  if (!result.hasUpdate) return;
 
-  const today = new Date().toISOString().slice(0, 10);
-  if (current.lastUpdateNotice === today) return;
-  settings.write({ lastUpdateNotice: today });
+  // Same release already downloading or finished: only refresh the manifest entry, so a
+  // republished digest is picked up without throwing away a finished file.
+  if (updateFlow.version === result.latest && ['downloading', 'ready'].includes(updateFlow.status)) {
+    updateFlow.file = result.file;
+    return;
+  }
 
-  const isEnglish = current.language === 'en';
-  const text = isEnglish
-    ? {
-        title: 'Update available',
-        message: `Miaomiao Notes v${result.latest} is available`,
-        detail: `You are on v${result.current}. Open the website to download the new version?`,
-        confirm: 'Download',
-        later: 'Later',
-      }
-    : {
-        title: '发现新版本',
-        message: `喵喵笔记 v${result.latest} 已发布`,
-        detail: `当前版本 v${result.current}，是否前往官网下载？`,
-        confirm: '前往下载',
-        later: '以后再说',
-      };
+  if (updateFlow.status === 'downloading') cancelUpdateDownload();
+  updateFlow = {
+    status: 'downloading',
+    current: result.current,
+    version: result.latest,
+    file: result.file,
+    path: '',
+    size: result.file.size,
+    received: 0,
+    error: '',
+  };
+  broadcastUpdate('available');
+  void startUpdateDownload();
+}
 
-  const { response } = await dialog.showMessageBox(mainWindow, {
-    type: 'info',
-    title: text.title,
-    message: text.message,
-    detail: text.detail,
-    buttons: [text.confirm, text.later],
-    defaultId: 0,
-    cancelId: 1,
-  });
-
-  if (response === 0) shell.openExternal(SITE_URL);
+/**
+ * Silent check on launch. A newer version is downloaded to Downloads in the background;
+ * the in-app card (not a native dialog, and not the browser) reports progress and offers
+ * the install step.
+ */
+async function checkForUpdatesOnStartup() {
+  if (settings.read().autoCheckUpdates === false) return;
+  try {
+    publishUpdate(await checkLatestRelease());
+  } catch {
+    // A launch check stays silent when the network is down; the manual check reports.
+  }
 }
 
 function deviceId() {
@@ -539,7 +687,49 @@ function registerIpc() {
     platform: process.platform,
   }));
 
-  handle('app:check-update', () => checkLatestRelease());
+  // A manual check always reports its outcome; when it finds a release it also starts
+  // (or shows) the automatic download, so the button never dead-ends at "go to the site".
+  handle('app:check-update', async () => {
+    const result = await checkLatestRelease();
+    publishUpdate(result);
+    // A manual check is also the way back to the card after it was hidden.
+    if (updateFlow.status === 'ready') broadcastUpdate('ready');
+    else if (updateFlow.status === 'downloading') broadcastUpdate('progress');
+    return result;
+  });
+
+  handle('update:state', () => updatePayload());
+
+  handle('update:retry', () => {
+    if (updateFlow.status !== 'failed' || !updateFlow.file) return updatePayload();
+    updateFlow.status = 'downloading';
+    updateFlow.received = 0;
+    updateFlow.error = '';
+    broadcastUpdate('available');
+    void startUpdateDownload();
+    return updatePayload();
+  });
+
+  handle('update:cancel', () => {
+    cancelUpdateDownload();
+    broadcastUpdate('cancelled');
+    return updatePayload();
+  });
+
+  handle('update:install', async () => {
+    if (updateFlow.status !== 'ready' || !updateFlow.path) {
+      throw releaseError('installer not ready', 'not_ready');
+    }
+    const error = await shell.openPath(updateFlow.path);
+    if (error) throw releaseError(error, 'install_failed');
+    return updateFlow.path;
+  });
+
+  handle('update:show-file', () => {
+    if (!updateFlow.path) return false;
+    shell.showItemInFolder(updateFlow.path);
+    return true;
+  });
 
   handle('app:open-site', () => {
     shell.openExternal(SITE_URL);
