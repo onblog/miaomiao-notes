@@ -29,19 +29,11 @@ contextBridge.exposeInMainWorld('miaomiao', {
     saveImage: (notePath, base64, ext) =>
       ipcRenderer.invoke('notes:save-image', notePath, base64, ext),
     reveal: (path) => ipcRenderer.invoke('notes:reveal', path),
-    menu: (path) => ipcRenderer.invoke('notes:menu', path),
   },
 
-  dialog: {
-    /**
-     * The main process answers through `handle()`, which wraps every result as
-     * `{ ok, data }`. A yes/no question must resolve to a real boolean: returning the
-     * wrapper made Cancel truthy, so "cancel" ran the same action as "confirm".
-     */
-    confirm: async (options) => {
-      const result = await ipcRenderer.invoke('dialog:confirm', options);
-      return Boolean(result?.ok && result.data === true);
-    },
+  /** The native image picker lives in the main process; this returns the read files. */
+  images: {
+    choose: () => ipcRenderer.invoke('images:choose'),
   },
 
   app: {

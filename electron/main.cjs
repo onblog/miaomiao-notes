@@ -23,6 +23,7 @@ const {
   ensureVault,
 } = require('./icloud.cjs');
 const { createFileService } = require('./files.cjs');
+const { readImages } = require('./image-files.cjs');
 const { downloadInstaller } = require('./download.cjs');
 const settings = require('./settings.cjs');
 const { openExternalLink } = require('./links.cjs');
@@ -137,6 +138,8 @@ const STATS_DELAY_MS = 5000;
 let mainWindow = null;
 let files = null;
 let vaultDir = '';
+/** Last folder the user picked an image from, so the next pick starts there. */
+let lastImageDir = '';
 
 /** Numeric semver compare; 1.10.0 > 1.9.0 (a plain string compare would fail). */
 function compareVersions(a, b) {
@@ -630,6 +633,8 @@ function registerIpc() {
 
   handle('vault:open', () => shell.openPath(vaultDir));
 
+  // 选系统文件/目录一律用 macOS 原生对话框（笔记库位置、插入图片）；自绘的只有
+  // 确认框和右键菜单这类应用内交互。
   handle('vault:choose', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: currentMenuText().chooseVault,
@@ -809,45 +814,21 @@ function registerIpc() {
     return true;
   });
 
-  handle('notes:menu', (relative) => {
-    const target = path.join(files.root, relative);
-    return new Promise((resolve) => {
-      let settled = false;
-      const done = (value) => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
-
-      const m = currentMenuText();
-      const menu = Menu.buildFromTemplate([
-        { label: m.rename, click: () => done('rename') },
-        {
-          label: m.reveal,
-          click: () => {
-            shell.showItemInFolder(target);
-            done(null);
-          },
-        },
-        { type: 'separator' },
-        { label: m.delete, click: () => done('delete') },
-      ]);
-
-      menu.popup({ window: mainWindow, callback: () => done(null) });
+  // 图片也走原生选择器；主进程只负责把选中的文件读成 base64 交给渲染层。
+  // 上一次选图所在目录记在内存里，下一次从那里打开。
+  handle('images:choose', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: currentMenuText().insertImage,
+      properties: ['openFile', 'multiSelections'],
+      defaultPath: lastImageDir || app.getPath('pictures'),
+      filters: [
+        { name: currentMenuText().imageFiles, extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] },
+      ],
     });
-  });
+    if (result.canceled || !result.filePaths.length) return null;
 
-  handle('dialog:confirm', async ({ title, message, detail, confirmLabel }) => {
-    const result = await dialog.showMessageBox(mainWindow, {
-      type: 'question',
-      buttons: [confirmLabel || currentMenuText().ok, currentMenuText().cancel],
-      defaultId: 0,
-      cancelId: 1,
-      title: title || currentMenuText().app,
-      message: message || '',
-      detail: detail || '',
-    });
-    return result.response === 0;
+    lastImageDir = path.dirname(result.filePaths[0]);
+    return readImages(result.filePaths);
   });
 }
 
@@ -864,10 +845,10 @@ const MENU_TEXT = {
     quit: '退出喵喵笔记',
     file: '文件',
     newNote: '新建笔记',
-    rename: '重命名',
-    delete: '删除',
     reveal: '在 Finder 中显示',
     chooseVault: '选择笔记库位置',
+    insertImage: '插入图片',
+    imageFiles: '图片',
     close: '关闭窗口',
     edit: '编辑',
     undo: '撤销',
@@ -886,8 +867,6 @@ const MENU_TEXT = {
     window: '窗口',
     minimize: '最小化',
     zoom: '缩放',
-    ok: '确定',
-    cancel: '取消',
   },
   en: {
     app: 'Miaomiao Notes',
@@ -899,10 +878,10 @@ const MENU_TEXT = {
     quit: 'Quit Miaomiao Notes',
     file: 'File',
     newNote: 'New Note',
-    rename: 'Rename',
-    delete: 'Delete',
     reveal: 'Show in Finder',
     chooseVault: 'Choose Notes Folder',
+    insertImage: 'Insert Image',
+    imageFiles: 'Images',
     close: 'Close Window',
     edit: 'Edit',
     undo: 'Undo',
@@ -921,8 +900,6 @@ const MENU_TEXT = {
     window: 'Window',
     minimize: 'Minimize',
     zoom: 'Zoom',
-    ok: 'OK',
-    cancel: 'Cancel',
   },
 };
 

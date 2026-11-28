@@ -1,6 +1,8 @@
 import 'katex/dist/katex.min.css';
 import './styles/app.css';
 import { createEditor } from './editor.js';
+import { confirmDialog } from './confirm.js';
+import { openContextMenu } from './context-menu.js';
 import { applyFormat, getBlockState } from './format.js';
 import { mountFormatMenus } from './format-menu.js';
 import { renderMarkdown, renderMermaid } from './preview.js';
@@ -594,7 +596,7 @@ function renderNotes() {
     button.addEventListener('click', () => openNote(note.path));
     button.addEventListener('contextmenu', (event) => {
       event.preventDefault();
-      noteMenu(note.path);
+      noteMenu(note.path, { x: event.clientX, y: event.clientY });
     });
     li.appendChild(button);
     el.noteList.appendChild(li);
@@ -667,6 +669,14 @@ async function openNote(path) {
 }
 
 /* ---------------------------------------------------------------- save */
+
+/** A picked image arrives as base64; the save path keeps working with File objects. */
+function base64ToBytes(base64) {
+  const binary = atob(String(base64 || ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
 
 /** Read pasted or dropped images, store them next to the note, insert links. */
 async function handleImageFiles(fileList) {
@@ -893,11 +903,12 @@ async function renameActive() {
 
 async function deleteNote(path = state.activeNote) {
   if (!path) return;
-  const confirmed = await api.dialog.confirm({
+  const confirmed = await confirmDialog({
     title: t('dialog.delete.title'),
     message: t('dialog.delete.message', { name: stemOf(path.split('/').pop()) }),
     detail: t('dialog.delete.detail'),
     confirmLabel: t('action.delete'),
+    danger: true,
   });
   if (!confirmed) return;
 
@@ -918,17 +929,34 @@ async function deleteNote(path = state.activeNote) {
   await refresh();
 }
 
-/** Right-click menu on a note, rendered by the main process. */
-async function noteMenu(path) {
-  const result = await api.notes.menu(path);
-  if (!result.ok || !result.data) return;
-
-  if (result.data === 'rename') {
-    await openNote(path);
-    await renameActive();
-  } else if (result.data === 'delete') {
-    await deleteNote(path);
-  }
+/**
+ * 笔记的右键菜单（自绘，不用原生 Menu.popup）。
+ * 重命名要先切到那篇笔记，再走标题栏的重命名流程；删除会再弹一次确认。
+ */
+function noteMenu(path, { x = 0, y = 0 } = {}) {
+  openContextMenu({
+    x,
+    y,
+    items: [
+      {
+        label: t('action.rename'),
+        onSelect: async () => {
+          await openNote(path);
+          await renameActive();
+        },
+      },
+      {
+        label: t('action.reveal'),
+        onSelect: () => api.notes.reveal(path).catch(() => null),
+      },
+      { separator: true },
+      {
+        label: t('action.delete'),
+        danger: true,
+        onSelect: () => deleteNote(path),
+      },
+    ],
+  });
 }
 
 /**
@@ -1575,13 +1603,13 @@ function openSettings() {
 
   const vaultPathLabel = backdrop.querySelector('#js-vault-path');
   backdrop.querySelector('#js-change-vault')?.addEventListener('click', async () => {
+    // 笔记库位置沿用 macOS 原生目录选择器；确认这一步是自绘的。
     const chosen = await api.vault.choose();
     if (!chosen.ok || !chosen.data) return;
 
-    const confirmed = await api.dialog.confirm({
+    const confirmed = await confirmDialog({
       title: t('settings.vault'),
       message: t('settings.vault.confirm', { path: chosen.data }),
-      detail: '',
       confirmLabel: t('settings.vault.change'),
     });
     if (!confirmed) return;
@@ -1645,14 +1673,29 @@ const UPDATE_FAIL_KEYS = {
 
 document.getElementById('btn-new-folder')?.addEventListener('click', createFolder);
 
-document.getElementById('btn-insert-image')?.addEventListener('click', () => {
-  document.getElementById('image-input')?.click();
-});
+document.getElementById('btn-insert-image')?.addEventListener('click', async () => {
+  if (!state.activeNote) {
+    toast(t('toast.needNote'), true);
+    return;
+  }
 
-document.getElementById('image-input')?.addEventListener('change', async (event) => {
-  const input = event.target;
-  if (input.files?.length) await handleImageFiles(input.files);
-  input.value = '';
+  // 系统文件选择器是原生的；主进程把选中的图片读成 base64 再交回来。
+  const result = await api.images.choose();
+  if (!result.ok) {
+    toast(t('toast.imageFailed'), true);
+    return;
+  }
+
+  const picked = result.data;
+  if (!picked?.images?.length) return;
+
+  if (picked.skipped) toast(t('toast.imageSkipped', { n: picked.skipped }), true);
+
+  // handleImageFiles already knows how to turn Files into note-relative links.
+  const files = picked.images.map(
+    (item) => new File([base64ToBytes(item.base64)], item.name, { type: item.type }),
+  );
+  await handleImageFiles(files);
 });
 
 document.getElementById('btn-new-note').addEventListener('click', createNote);
@@ -1684,8 +1727,10 @@ el.sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!state.side
 el.listResizer.addEventListener('pointerdown', startListDrag);
 el.listResizer.addEventListener('keydown', onResizerKey);
 el.listResizer.addEventListener('dblclick', resetListWidth);
-document.getElementById('btn-more').addEventListener('click', () => {
-  if (state.activeNote) noteMenu(state.activeNote);
+document.getElementById('btn-more').addEventListener('click', (event) => {
+  if (!state.activeNote) return;
+  const rect = event.currentTarget.getBoundingClientRect();
+  noteMenu(state.activeNote, { x: rect.right - 8, y: rect.bottom + 6 });
 });
 
 el.langToggle.addEventListener('click', toggleLanguage);

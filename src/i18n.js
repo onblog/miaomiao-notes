@@ -95,6 +95,7 @@ const messages = {
     'toast.settingsReset': '已恢复默认设置',
     'toast.imageSaved': '图片已保存',
     'toast.imageFailed': '图片保存失败',
+    'toast.imageSkipped': '有 {n} 张图片太大或格式不支持，已跳过',
     'toast.needNote': '请先打开一条笔记',
     'toast.copied': '已复制',
     'toast.inserted': '已插入',
@@ -111,6 +112,7 @@ const messages = {
     'dialog.delete.message': '确定删除「{name}」吗？',
     'dialog.delete.detail': '笔记会被移到 .trash 目录，仍然可以手动找回。',
     'dialog.confirm': '确定',
+
 
     'settings.title': '设置',
     'settings.appearance': '外观',
@@ -318,6 +320,7 @@ const messages = {
     'toast.settingsReset': 'Settings reset to defaults',
     'toast.imageSaved': 'Image saved',
     'toast.imageFailed': 'Could not save the image',
+    'toast.imageSkipped': 'Skipped {n} image(s): too large or unsupported',
     'toast.needNote': 'Open a note first',
     'toast.copied': 'Copied',
     'toast.inserted': 'Inserted',
@@ -334,6 +337,7 @@ const messages = {
     'dialog.delete.message': 'Delete “{name}”?',
     'dialog.delete.detail': 'The note moves to .trash and can still be recovered.',
     'dialog.confirm': 'OK',
+
 
     'settings.title': 'Settings',
     'settings.appearance': 'Appearance',

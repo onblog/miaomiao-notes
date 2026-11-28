@@ -199,7 +199,6 @@ export function createMockApi() {
         data: `${notePath.replace(/\.md$/, '').split('/').pop()}/${Date.now()}${ext}`,
       }),
       reveal: async () => ({ ok: true }),
-      menu: async () => ({ ok: true, data: null }),
     },
     app: {
       version: async () => ({ ok: true, data: { version: '1.1.0', platform: 'darwin' } }),
@@ -218,7 +217,23 @@ export function createMockApi() {
         return { ok: true, data: true };
       },
     },
-    dialog: { confirm: async () => true },
+    // 浏览器里没有原生文件选择器：返回一张 1×1 的占位 PNG，点「插入图片」仍能看到完整链路。
+    images: {
+      choose: async () => ({
+        ok: true,
+        data: {
+          images: [
+            {
+              name: 'mock.png',
+              type: 'image/png',
+              base64:
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+            },
+          ],
+          skipped: 0,
+        },
+      }),
+    },
     settings: {
       get: async () => ({ ok: true, data: { ...mockSettings } }),
       set: async (patch) => {
