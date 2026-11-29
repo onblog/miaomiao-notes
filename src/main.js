@@ -594,10 +594,6 @@ function renderNotes() {
 
     button.append(title, meta, snippet);
     button.addEventListener('click', () => openNote(note.path));
-    button.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      noteMenu(note.path, { x: event.clientX, y: event.clientY });
-    });
     li.appendChild(button);
     el.noteList.appendChild(li);
   }
